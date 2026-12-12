@@ -1,0 +1,60 @@
+# Production stack for the Hostinger VPS (shares the host with other apps).
+#   docker compose -f docker-compose.prod.yml --env-file .env up -d --build
+# API: http://<host>:8100   Frontend: http://<host>:5180
+# Postgres is not published; it is reachable only on the internal network.
+# All secrets come from a root .env file on the server (never committed).
+
+name: invoiceflow
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${DB_USER:-invoiceflow}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
+      POSTGRES_DB: ${DB_NAME:-invoiceflow}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-invoiceflow} -d ${DB_NAME:-invoiceflow}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  backend:
+    build:
+      context: ./backend
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql://${DB_USER:-invoiceflow}:${DB_PASSWORD}@db:5432/${DB_NAME:-invoiceflow}
+      SECRET_KEY: ${SECRET_KEY:?Set SECRET_KEY in .env}
+      ALGORITHM: HS256
+      ACCESS_TOKEN_EXPIRE_MINUTES: ${ACCESS_TOKEN_EXPIRE_MINUTES:-30}
+      REFRESH_TOKEN_EXPIRE_DAYS: ${REFRESH_TOKEN_EXPIRE_DAYS:-7}
+      FRONTEND_URL: ${FRONTEND_URL:?Set FRONTEND_URL in .env}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:?Set ALLOWED_ORIGINS in .env}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-InvoiceFlow <no-reply@example.com>}
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "8100:8000"
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        VITE_API_URL: ${VITE_API_URL:?Set VITE_API_URL in .env}
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "5180:80"
+
+volumes:
+  postgres_data:
